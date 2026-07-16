@@ -1,0 +1,12 @@
+[Unit]
+Description=claude-router - Anthropic-compatible model router for Claude Code
+After=network.target
+
+[Service]
+ExecStart=%h/.bun/bin/bun run %h/Projects/claude-router/src/index.ts
+WorkingDirectory=%h/Projects/claude-router
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

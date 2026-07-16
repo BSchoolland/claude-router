@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Launch Claude Code through the local claude-router.
+#
+#   claude-* models  -> api.anthropic.com, your subscription OAuth untouched
+#   anything else    -> claude-code-proxy (codex leg), its own credentials
+#
+# Refuses to start if the router isn't up: a session silently talking straight
+# to Anthropic would look identical until the first non-claude model failed.
+set -euo pipefail
+
+port="${CLAUDE_ROUTER_PORT:-18800}"
+
+if ! curl -sf -m 2 "http://127.0.0.1:${port}/router/status" > /dev/null; then
+  echo "claude-router is not listening on 127.0.0.1:${port}" >&2
+  echo "start it:  systemctl --user start claude-router" >&2
+  echo "or:        cd ~/Projects/claude-router && bun run start" >&2
+  exit 1
+fi
+
+exec env \
+  ANTHROPIC_BASE_URL="http://127.0.0.1:${port}" \
+  CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1 \
+  claude "$@"

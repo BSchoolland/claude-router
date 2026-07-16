@@ -1,0 +1,11 @@
+[Unit]
+Description=claude-code-proxy - translation proxy for non-Anthropic models (codex leg)
+After=network.target
+
+[Service]
+ExecStart=%h/.local/bin/claude-code-proxy serve --no-monitor
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
