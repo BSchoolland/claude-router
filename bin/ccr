@@ -17,7 +17,26 @@ if ! curl -sf -m 2 "http://127.0.0.1:${port}/router/status" > /dev/null; then
   exit 1
 fi
 
+# Claude Code gates its first-party feature set (1M context, deferred tool
+# loading, cache diagnostics, ...) on ANTHROPIC_BASE_URL's host being
+# api.anthropic.com. The router forwards the claude-* leg byte-for-byte, so
+# assume first-party: requests become byte-identical to a direct session.
+#
+# The flag is internal (underscore-prefixed) and could vanish in any Claude
+# Code update, which would silently regress sessions to 200k context and
+# eager tool loading. Refuse to start if the current binary no longer knows
+# the flag — same policy as the router-down check above.
+claude_bin="$(readlink -f "$(command -v claude)")"
+if ! grep -qa _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL "$claude_bin"; then
+  echo "this Claude Code build (${claude_bin}) no longer contains" >&2
+  echo "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL — sessions would silently run" >&2
+  echo "with 200k context and eager tool loading." >&2
+  echo "check /context in a plain 'claude' session and update bin/ccr." >&2
+  exit 1
+fi
+
 exec env \
   ANTHROPIC_BASE_URL="http://127.0.0.1:${port}" \
   CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1 \
+  _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 \
   claude "$@"

@@ -40,6 +40,35 @@ function extractModel(event: WideEvent, request: Request, body: ArrayBuffer | nu
   return typeof model === "string" ? model : null;
 }
 
+/**
+ * ccr launches Claude Code with _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 so
+ * sessions keep the first-party feature set (1M context, deferred tool
+ * loading, ...) despite the custom base URL. The `cache-diagnosis-*` beta is
+ * that gate's fingerprint (as of Claude Code 2.1.211): first-party sessions
+ * send it on every /v1/messages request, gateway-degraded sessions omit it.
+ * Its absence means the session silently regressed to 200k context and eager
+ * tool loading — most likely a Claude Code update dropped the flag. Warn once
+ * per session so `bun run events --errors` surfaces it.
+ */
+const FIRST_PARTY_FINGERPRINT = "cache-diagnosis";
+const fingerprintWarnedSessions = new Set<string>();
+
+function checkFirstPartyFingerprint(event: WideEvent, request: Request): void {
+  const session = event.sessionId ?? "no-session-id";
+  if (fingerprintWarnedSessions.has(session)) return;
+  const betas = request.headers.get("anthropic-beta") ?? "";
+  if (betas.includes(FIRST_PARTY_FINGERPRINT)) return;
+  fingerprintWarnedSessions.add(session);
+  event.escalate("warn");
+  event.setBusiness("first_party_regression", {
+    message:
+      "anthropic-beta lacks the first-party fingerprint; this session is likely degraded" +
+      " to 200k context and eager tool loading. Did a Claude Code update drop" +
+      " _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL? Check /context and bin/ccr.",
+    betas: betas.slice(0, 500),
+  });
+}
+
 function statusResponse(event: WideEvent): Response {
   event.routing = { model: null, route: "router", upstream: null, reason: "status endpoint" };
   const conn = connect();
@@ -108,6 +137,9 @@ export async function handle(request: Request): Promise<Response> {
 
     const model = extractModel(event, request, body);
     const decision = decideRoute(model);
+    if (decision.route === "anthropic" && url.pathname === "/v1/messages") {
+      checkFirstPartyFingerprint(event, request);
+    }
     event.routing = {
       model,
       route: decision.route,

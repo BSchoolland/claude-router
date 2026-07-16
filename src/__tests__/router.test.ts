@@ -94,7 +94,7 @@ function messagesRequest(model: string, extraHeaders: Record<string, string> = {
     headers: {
       "content-type": "application/json",
       authorization: "Bearer sk-ant-oat01-SECRET",
-      "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
+      "anthropic-beta": "claude-code-20250219,oauth-2025-04-20,cache-diagnosis-2026-04-07",
       "x-claude-code-session-id": "session-123",
       ...extraHeaders,
     },
@@ -268,6 +268,54 @@ describe("model discovery", () => {
     const seen = anthropicFake.captured[0]!;
     expect(seen.path).toBe("/v1/models");
     expect(seen.headers["authorization"]).toBe("Bearer sk-ant-oat01-SECRET");
+  });
+});
+
+describe("first-party fingerprint", () => {
+  function business(row: EventRow): Record<string, unknown> {
+    return (JSON.parse(row.data) as { business?: Record<string, unknown> }).business ?? {};
+  }
+
+  // The event persists when the response stream is drained, not when handle()
+  // returns — consume the body before reading the row.
+  async function handled(request: Request): Promise<EventRow> {
+    const res = await handle(request);
+    await res.text();
+    return lastEvent();
+  }
+
+  test("anthropic-leg request missing the fingerprint warns once per session", async () => {
+    const degraded = {
+      "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
+      "x-claude-code-session-id": "degraded-session",
+    };
+    const first = await handled(messagesRequest("claude-opus-4-8", degraded));
+    expect(first.error).toBe(1);
+    expect(business(first).first_party_regression).toMatchObject({
+      message: expect.stringContaining("200k context"),
+    });
+
+    const second = await handled(messagesRequest("claude-opus-4-8", degraded));
+    expect(business(second).first_party_regression).toBeUndefined();
+  });
+
+  test("healthy fingerprint stays silent", async () => {
+    const row = await handled(
+      messagesRequest("claude-opus-4-8", { "x-claude-code-session-id": "healthy-session" }),
+    );
+    expect(row.error).toBe(0);
+    expect(business(row).first_party_regression).toBeUndefined();
+  });
+
+  test("codex leg is exempt", async () => {
+    const row = await handled(
+      messagesRequest("gpt-5.6-sol", {
+        "anthropic-beta": "claude-code-20250219,oauth-2025-04-20",
+        "x-claude-code-session-id": "codex-session",
+      }),
+    );
+    expect(row.error).toBe(0);
+    expect(business(row).first_party_regression).toBeUndefined();
   });
 });
 
