@@ -1,7 +1,9 @@
 # claude-router
 
 An Anthropic-compatible model router that lets one Claude Code session mix
-Anthropic-subscription models with subscription models from other providers.
+Anthropic-subscription models with subscription models from other providers —
+e.g. run `claude-fable-5` as your main model and spawn `gpt-5.6-sol` subagents,
+each billing its own subscription.
 
 ```
 Claude Code (ccr)
@@ -26,26 +28,95 @@ client-side behind a custom base URL, so `/model gpt-5.6-sol` and
 `model: "gpt-5.6-sol"` in subagents/workflows flow through to whichever leg
 recognizes them.
 
-## Run
+## Prerequisites
+
+- [Bun](https://bun.sh) — the router is a single Bun process, no build step.
+- [Claude Code](https://claude.com/claude-code) with a Claude subscription
+  (the claude-* leg rides your existing login; no API key involved).
+- [`claude-code-proxy`](https://github.com/raine/claude-code-proxy) — the
+  translation proxy for the non-Anthropic leg. It speaks the Anthropic
+  Messages API on one side and provider backends (Codex/ChatGPT, Grok, Kimi,
+  Cursor) on the other, holding its own OAuth per provider. Install its binary
+  on your PATH (e.g. `~/.local/bin/claude-code-proxy`).
+- A subscription for whichever non-Anthropic provider you want (e.g.
+  ChatGPT/Codex for gpt-* models).
+
+## Setup
 
 ```sh
+git clone https://github.com/BSchoolland/claude-router
+cd claude-router
 bun install
-bun run start          # router on 127.0.0.1:18800
-claude-code-proxy serve   # codex leg on 127.0.0.1:18765 (needs one-time OAuth login)
-bin/ccr                # claude through the router, discovery enabled
 ```
 
-One-time setup for the codex leg: `claude-code-proxy codex auth login`
-(browser OAuth against your ChatGPT/Codex subscription), verify with
-`claude-code-proxy codex auth status`.
+One-time login for the codex leg (browser OAuth against your ChatGPT/Codex
+subscription):
 
-To run both as services that start at login:
+```sh
+claude-code-proxy codex auth login
+claude-code-proxy codex auth status   # verify
+```
+
+Run both processes:
+
+```sh
+bun run start               # router on 127.0.0.1:18800
+claude-code-proxy serve     # codex leg on 127.0.0.1:18765
+```
+
+Or install both as user services that start at login (the units assume the
+repo at `~/Projects/claude-router`, bun at `~/.bun/bin/bun`, and the proxy at
+`~/.local/bin/claude-code-proxy` — edit paths if yours differ):
 
 ```sh
 cp systemd/*.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now claude-router claude-code-proxy
 ```
+
+Then launch Claude Code through the router:
+
+```sh
+bin/ccr                     # symlink onto your PATH for convenience
+```
+
+Inside the session, `/model` lists Anthropic's live models plus the configured
+codex-leg models; `/model gpt-5.6-sol` switches to one. Subagents and
+workflow agents reach them the same way (`model: "gpt-5.6-sol"`).
+
+If the codex models should be different (another provider through
+claude-code-proxy, different IDs), set `CLAUDE_ROUTER_CODEX_MODELS` — the
+list is advertised in `/v1/models` and anything non-claude routes there
+regardless.
+
+### What ccr does
+
+`bin/ccr` is a thin launcher that:
+
+- refuses to start if the router isn't up — a session silently talking
+  straight to Anthropic would look identical until the first non-claude model
+  failed;
+- sets `ANTHROPIC_BASE_URL` to the router and enables gateway model discovery
+  so `/model` shows the merged list;
+- sets `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`. Claude Code gates its
+  first-party feature set (1M context, deferred tool loading, cache
+  diagnostics) on the base URL host being api.anthropic.com; since the
+  claude-* leg is forwarded byte-for-byte, ccr asserts first-party so
+  sessions keep it. This flag is **internal and undocumented** — it could
+  vanish in any Claude Code update, so ccr greps the installed binary for it
+  and refuses to start if it's gone, and the router warns (once per session)
+  when the first-party request fingerprint disappears from live traffic.
+
+## Caveats
+
+- `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL` is an internal Claude Code flag,
+  not a supported interface. If it disappears, sessions through the router
+  degrade to gateway behavior (200k context, eager tool loading) — the guards
+  above make that loud instead of silent.
+- The non-Anthropic leg uses your provider subscription through
+  claude-code-proxy's OAuth, outside that provider's official client. Whether
+  that's within your provider's terms is between you and them.
+- The router binds 127.0.0.1 only and holds no credentials of its own.
 
 ## When it breaks
 
@@ -92,7 +163,8 @@ opens a terminal running `claude-code-proxy codex auth login` (via
 service itself lacks). Debounced to once per 5 minutes — Claude Code retries
 401s in bursts. Every launch, suppression, or launch failure is recorded as an
 `auth_helper` marker on the event. Disable with `CLAUDE_ROUTER_AUTH_HELPER=0`;
-change the command with `CLAUDE_ROUTER_AUTH_HELPER_CMD`.
+change the command with `CLAUDE_ROUTER_AUTH_HELPER_CMD` (the default opens
+kitty — repoint it at your terminal).
 
 ## Design decisions
 
