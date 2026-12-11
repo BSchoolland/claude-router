@@ -4,8 +4,9 @@
  * The request body is forwarded exactly as received. Hop-by-hop headers are
  * dropped; `accept-encoding` is pinned to identity so the bytes we count are
  * the bytes that exist and no content-encoding mismatch can arise from fetch's
- * transparent decompression. On the codex leg, credential headers are stripped:
- * the Anthropic OAuth token never travels toward a non-Anthropic upstream.
+ * transparent decompression. On non-Anthropic legs, credential headers are
+ * stripped: the Anthropic OAuth token never travels toward a non-Anthropic
+ * upstream.
  *
  * The response streams through untouched while the wide event accumulates
  * byte counts, SSE event counts, time-to-first-byte, error bodies, and client
@@ -97,12 +98,15 @@ export async function forward(opts: {
   const url = new URL(request.url);
   const target = decision.upstream + url.pathname + url.search;
 
+  const headers = filterRequestHeaders(request.headers, decision.stripAuth);
+  if (decision.apiKey !== null) headers.set("x-api-key", decision.apiKey);
+
   const abort = new AbortController();
   let upstream: Response;
   try {
     upstream = await fetch(target, {
       method: request.method,
-      headers: filterRequestHeaders(request.headers, decision.stripAuth),
+      headers,
       body: body === null || body.byteLength === 0 ? undefined : body,
       signal: abort.signal,
       redirect: "manual",

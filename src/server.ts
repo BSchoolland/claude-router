@@ -5,7 +5,7 @@
  * completed, failed upstream, died mid-stream, or hit a router bug. The
  * handler is exported bare (not bound to a port) so tests drive it directly.
  */
-import { ANTHROPIC_UPSTREAM, CODEX_MODELS, CODEX_UPSTREAM, PORT, dbPath } from "./config";
+import { ANTHROPIC_UPSTREAM, CODEX_MODELS, CODEX_UPSTREAM, PORT, ZAI_MODELS, ZAI_UPSTREAM, dbPath } from "./config";
 import { connect } from "./db";
 import { anthropicError, forward } from "./forward";
 import { mergedModels } from "./models";
@@ -100,6 +100,8 @@ function statusResponse(event: WideEvent): Response {
       anthropicUpstream: ANTHROPIC_UPSTREAM,
       codexUpstream: CODEX_UPSTREAM,
       codexModels: CODEX_MODELS,
+      zaiUpstream: ZAI_UPSTREAM,
+      zaiModels: ZAI_MODELS,
       db: dbPath(),
     },
     events: { total: counts.total, errorsLastHour: counts.errorsLastHour ?? 0 },

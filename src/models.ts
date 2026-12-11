@@ -10,7 +10,7 @@
  * whose discovery breaks should see the real error, not a quietly shorter
  * model list.
  */
-import { ANTHROPIC_UPSTREAM, CODEX_MODELS } from "./config";
+import { ANTHROPIC_UPSTREAM, CODEX_MODELS, ZAI_MODELS } from "./config";
 import { anthropicError, filterRequestHeaders } from "./forward";
 import { impossible } from "./impossible";
 import type { WideEvent } from "./wide-event";
@@ -71,17 +71,21 @@ export async function mergedModels(event: WideEvent, request: Request): Promise<
   }
 
   const existing = new Set(list.data.map((m) => m.id));
-  const added: ModelEntry[] = CODEX_MODELS.filter((id) => !existing.has(id)).map((id) => ({
-    type: "model",
-    id,
-    display_name: `${id} (codex proxy)`,
-    created_at: "2026-01-01T00:00:00Z",
-  }));
-  list.data = [...list.data, ...added];
+  const extra = (ids: readonly string[], via: string): ModelEntry[] =>
+    ids.filter((id) => !existing.has(id)).map((id) => ({
+      type: "model",
+      id,
+      display_name: `${id} (${via})`,
+      created_at: "2026-01-01T00:00:00Z",
+    }));
+  const codex = extra(CODEX_MODELS, "codex proxy");
+  const zai = extra(ZAI_MODELS, "z.ai");
+  list.data = [...list.data, ...codex, ...zai];
 
   event.setBusiness("models", {
     anthropic: existing.size,
-    codex: added.length,
+    codex: codex.length,
+    zai: zai.length,
   });
   event.persist();
   return Response.json(list);

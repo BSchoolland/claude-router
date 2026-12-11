@@ -17,7 +17,7 @@ export type EventLevel = "info" | "warn" | "error";
 
 const _LEVEL_RANK: Record<EventLevel, number> = { info: 0, warn: 1, error: 2 };
 
-export type Route = "anthropic" | "codex-proxy" | "router";
+export type Route = "anthropic" | "codex-proxy" | "zai" | "router";
 
 export interface Routing {
   model: string | null;

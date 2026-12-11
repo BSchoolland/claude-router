@@ -55,11 +55,18 @@ const codexFake = captureServer(
   () => new Response('{"ok":true,"from":"codex"}', { headers: { "content-type": "application/json" } }),
 );
 
+const zaiFake = captureServer(
+  () => new Response('{"ok":true,"from":"zai"}', { headers: { "content-type": "application/json" } }),
+);
+
 const dbFile = join(mkdtempSync(join(tmpdir(), "claude-router-test-")), "router.db");
 process.env.CLAUDE_ROUTER_DB = dbFile;
 process.env.CLAUDE_ROUTER_ANTHROPIC_UPSTREAM = anthropicFake.url;
 process.env.CLAUDE_ROUTER_CODEX_UPSTREAM = codexFake.url;
 process.env.CLAUDE_ROUTER_CODEX_MODELS = "gpt-5.6-sol,gpt-5.6-luna";
+process.env.CLAUDE_ROUTER_ZAI_UPSTREAM = zaiFake.url;
+process.env.CLAUDE_ROUTER_ZAI_MODELS = "glm-5.3";
+process.env.CLAUDE_ROUTER_ZAI_API_KEY = "zai-test-key";
 process.env.CLAUDE_ROUTER_AUTH_HELPER = "0"; // never spawn terminals from tests
 
 const { handle } = await import("../server");
@@ -105,11 +112,13 @@ function messagesRequest(model: string, extraHeaders: Record<string, string> = {
 beforeEach(() => {
   anthropicFake.captured.length = 0;
   codexFake.captured.length = 0;
+  zaiFake.captured.length = 0;
 });
 
 afterAll(() => {
   anthropicFake.server.stop(true);
   codexFake.server.stop(true);
+  zaiFake.server.stop(true);
 });
 
 describe("decideRoute", () => {
@@ -123,6 +132,23 @@ describe("decideRoute", () => {
     const d = decideRoute("gpt-5.6-sol");
     expect(d.route).toBe("codex-proxy");
     expect(d.stripAuth).toBe(true);
+  });
+
+  test("glm-* goes to z.ai with the router's key", () => {
+    const d = decideRoute("glm-5.3");
+    expect(d.route).toBe("zai");
+    expect(d.stripAuth).toBe(true);
+    expect(d.apiKey).toBe("zai-test-key");
+  });
+
+  test("glm-* without a z.ai key throws instead of routing elsewhere", () => {
+    const key = process.env.CLAUDE_ROUTER_ZAI_API_KEY;
+    delete process.env.CLAUDE_ROUTER_ZAI_API_KEY;
+    try {
+      expect(() => decideRoute("glm-5.3")).toThrow("CLAUDE_ROUTER_ZAI_API_KEY");
+    } finally {
+      process.env.CLAUDE_ROUTER_ZAI_API_KEY = key;
+    }
   });
 
   test("unresolved aliases and [1m] variants stay on anthropic", () => {
@@ -166,6 +192,22 @@ describe("forwarding", () => {
     expect(row.route).toBe("codex-proxy");
   });
 
+  test("glm model is forwarded to z.ai with OAuth replaced by the z.ai key", async () => {
+    const res = await handle(messagesRequest("glm-5.3", { cookie: "session=abc" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, from: "zai" });
+
+    const seen = zaiFake.captured[0]!;
+    expect(seen.path).toBe("/v1/messages");
+    expect(seen.headers["authorization"]).toBeUndefined();
+    expect(seen.headers["cookie"]).toBeUndefined();
+    expect(seen.headers["x-api-key"]).toBe("zai-test-key");
+
+    expect(anthropicFake.captured.length).toBe(0);
+    expect(codexFake.captured.length).toBe(0);
+    expect(lastEvent().route).toBe("zai");
+  });
+
   test("SSE streams pass through byte-identical and are counted", async () => {
     const sseBody =
       "event: message_start\ndata: {}\n\n" +
@@ -187,6 +229,7 @@ describe("forwarding", () => {
           route: "anthropic",
           upstream: sse.url,
           stripAuth: false,
+          apiKey: null,
           reason: "test",
         },
       });
@@ -217,7 +260,7 @@ describe("forwarding", () => {
         event,
         request: req,
         body: await req.clone().arrayBuffer(),
-        decision: { route: "anthropic", upstream: failing.url, stripAuth: false, reason: "test" },
+        decision: { route: "anthropic", upstream: failing.url, stripAuth: false, apiKey: null, reason: "test" },
       });
       expect(res.status).toBe(400);
       const errBody = (await res.json()) as { error: { message: string } };
@@ -242,6 +285,7 @@ describe("forwarding", () => {
         route: "codex-proxy",
         upstream: "http://127.0.0.1:1", // nothing listens here
         stripAuth: true,
+        apiKey: null,
         reason: "test",
       },
     });
@@ -254,7 +298,7 @@ describe("forwarding", () => {
 });
 
 describe("model discovery", () => {
-  test("merged /v1/models is anthropic live list plus configured codex models", async () => {
+  test("merged /v1/models is anthropic live list plus configured codex and z.ai models", async () => {
     const res = await handle(
       new Request("http://router.local/v1/models?limit=1000", {
         headers: { authorization: "Bearer sk-ant-oat01-SECRET" },
@@ -263,7 +307,7 @@ describe("model discovery", () => {
     expect(res.status).toBe(200);
     const list = (await res.json()) as { data: { id: string }[] };
     const ids = list.data.map((m: { id: string }) => m.id);
-    expect(ids).toEqual(["claude-sonnet-5", "claude-opus-4-8", "gpt-5.6-sol", "gpt-5.6-luna"]);
+    expect(ids).toEqual(["claude-sonnet-5", "claude-opus-4-8", "gpt-5.6-sol", "gpt-5.6-luna", "glm-5.3"]);
 
     const seen = anthropicFake.captured[0]!;
     expect(seen.path).toBe("/v1/models");
@@ -338,7 +382,10 @@ describe("auth helper", () => {
       expect(launches.length).toBe(1);
       expect(second.business.auth_helper).toMatchObject({ suppressed: true });
     } finally {
-      process.env.CLAUDE_ROUTER_AUTH_HELPER = "0";
+      process.env.CLAUDE_ROUTER_ZAI_UPSTREAM = zaiFake.url;
+process.env.CLAUDE_ROUTER_ZAI_MODELS = "glm-5.3";
+process.env.CLAUDE_ROUTER_ZAI_API_KEY = "zai-test-key";
+process.env.CLAUDE_ROUTER_AUTH_HELPER = "0";
       resetAuthHelperForTests();
     }
   });
@@ -358,7 +405,10 @@ describe("auth helper", () => {
       maybeLaunchAuthHelper(retry, (cmd) => launches.push(cmd));
       expect(launches.length).toBe(1);
     } finally {
-      process.env.CLAUDE_ROUTER_AUTH_HELPER = "0";
+      process.env.CLAUDE_ROUTER_ZAI_UPSTREAM = zaiFake.url;
+process.env.CLAUDE_ROUTER_ZAI_MODELS = "glm-5.3";
+process.env.CLAUDE_ROUTER_ZAI_API_KEY = "zai-test-key";
+process.env.CLAUDE_ROUTER_AUTH_HELPER = "0";
       resetAuthHelperForTests();
     }
   });

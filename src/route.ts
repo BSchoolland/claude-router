@@ -3,11 +3,12 @@
  *
  * claude-* models (and Anthropic's own aliases, defensively) go verbatim to
  * api.anthropic.com with the caller's subscription OAuth intact. Everything
- * else goes to the local translation proxy, which holds its own provider
- * credentials. Every decision carries a human-readable reason that lands on
+ * glm-* goes to z.ai with the router's z.ai key in place of the caller's
+ * credentials. Everything else goes to the local translation proxy, which
+ * holds its own provider credentials. Every decision carries a human-readable reason that lands on
  * the wide event, so a surprising route is self-explaining in the row.
  */
-import { ANTHROPIC_UPSTREAM, CODEX_UPSTREAM } from "./config";
+import { ANTHROPIC_UPSTREAM, CODEX_UPSTREAM, ZAI_UPSTREAM, zaiApiKey } from "./config";
 import type { Route } from "./wide-event";
 
 export interface RouteDecision {
@@ -15,6 +16,8 @@ export interface RouteDecision {
   upstream: string;
   /** Strip Authorization/x-api-key/cookie before forwarding. */
   stripAuth: boolean;
+  /** Sent as x-api-key after stripping, for upstreams the router holds a key for. */
+  apiKey: string | null;
   reason: string;
 }
 
@@ -29,12 +32,14 @@ const TO_ANTHROPIC: Omit<RouteDecision, "reason"> = {
   route: "anthropic",
   upstream: ANTHROPIC_UPSTREAM,
   stripAuth: false,
+  apiKey: null,
 };
 
 const TO_CODEX: Omit<RouteDecision, "reason"> = {
   route: "codex-proxy",
   upstream: CODEX_UPSTREAM,
   stripAuth: true,
+  apiKey: null,
 };
 
 export function decideRoute(model: string | null): RouteDecision {
@@ -47,6 +52,15 @@ export function decideRoute(model: string | null): RouteDecision {
   }
   if (ANTHROPIC_ALIASES.has(base)) {
     return { ...TO_ANTHROPIC, reason: `unresolved Anthropic alias "${model}"` };
+  }
+  if (base.startsWith("glm-")) {
+    return {
+      route: "zai",
+      upstream: ZAI_UPSTREAM,
+      stripAuth: true,
+      apiKey: zaiApiKey(),
+      reason: "glm-* model id",
+    };
   }
   return { ...TO_CODEX, reason: "non-Anthropic model id" };
 }

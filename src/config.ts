@@ -39,6 +39,28 @@ export const CODEX_MODELS: readonly string[] = (
   .map((m) => m.trim())
   .filter((m) => m.length > 0);
 
+/**
+ * Upstream for glm-* models: z.ai's Anthropic-compatible endpoint, served by
+ * the GLM Coding Plan. Caller credentials are stripped and replaced with the
+ * z.ai key, so the Anthropic OAuth token never reaches z.ai.
+ */
+export const ZAI_UPSTREAM =
+  process.env.CLAUDE_ROUTER_ZAI_UPSTREAM ?? "https://api.z.ai/api/anthropic";
+
+export const ZAI_MODELS: readonly string[] = (
+  process.env.CLAUDE_ROUTER_ZAI_MODELS ?? "glm-5.3,glm-5.3-flash"
+)
+  .split(",")
+  .map((m) => m.trim())
+  .filter((m) => m.length > 0);
+
+/** Read per request so a missing key fails the glm request, not router startup. */
+export function zaiApiKey(): string {
+  const key = process.env.CLAUDE_ROUTER_ZAI_API_KEY;
+  if (!key) throw new Error("CLAUDE_ROUTER_ZAI_API_KEY is not set; glm-* models cannot route to z.ai");
+  return key;
+}
+
 /** Read dynamically so tests can repoint the DB per-case. */
 export function dbPath(): string {
   return (
