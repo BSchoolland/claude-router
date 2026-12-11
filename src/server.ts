@@ -7,9 +7,12 @@
  */
 import { ANTHROPIC_UPSTREAM, CODEX_MODELS, CODEX_UPSTREAM, PORT, ZAI_MODELS, ZAI_UPSTREAM, dbPath } from "./config";
 import { connect } from "./db";
-import { anthropicError, forward } from "./forward";
+import { CONSUMER_HEADER, anthropicError, forward } from "./forward";
 import { mergedModels } from "./models";
 import { decideRoute } from "./route";
+import { loadConfig, readLive } from "./usage/accounts";
+import { credentialHash } from "./usage/capture";
+import { manualSwap } from "./usage/policy";
 import { WideEvent } from "./wide-event";
 
 const STARTED_AT = new Date().toISOString();
@@ -109,6 +112,42 @@ function statusResponse(event: WideEvent): Response {
   });
 }
 
+/**
+ * GET: which account ~/.claude is on. POST ?to=<name|primary|fallback>[&hold=<minutes>]:
+ * swap now and keep the policy off it for `hold` minutes (default 60). POST needs the
+ * x-router-admin header, which a browser page can't send cross-origin without a preflight
+ * this server never answers.
+ */
+async function accountEndpoint(event: WideEvent, request: Request, url: URL): Promise<Response> {
+  event.routing = { model: null, route: "router", upstream: null, reason: "account endpoint" };
+  const cfg = loadConfig();
+  if (request.method === "POST") {
+    if (request.headers.get("x-router-admin") !== "1") {
+      event.statusCode = 403;
+      event.persist();
+      return Response.json({ error: "POST /router/account needs the x-router-admin: 1 header" }, { status: 403 });
+    }
+    const to = url.searchParams.get("to") ?? "";
+    const hold = Number(url.searchParams.get("hold") ?? "60");
+    if (!(hold >= 0)) {
+      event.statusCode = 400;
+      event.persist();
+      return Response.json({ error: `hold must be a number of minutes, got "${url.searchParams.get("hold")}"` }, { status: 400 });
+    }
+    const target = cfg.accounts.find((a) => a.name === to || a.role === to || a.email === to);
+    if (!target) {
+      event.statusCode = 400;
+      event.persist();
+      return Response.json({ error: `no account "${to}"; have ${cfg.accounts.map((a) => `${a.name} (${a.role})`).join(", ")}` }, { status: 400 });
+    }
+    await manualSwap(target, hold);
+  }
+  const live = await readLive(cfg);
+  event.statusCode = 200;
+  event.persist();
+  return Response.json({ live: cfg.accounts.find((a) => a.email === live.email)?.name ?? live.email, email: live.email });
+}
+
 export async function handle(request: Request): Promise<Response> {
   const event = new WideEvent();
   const url = new URL(request.url);
@@ -129,6 +168,9 @@ export async function handle(request: Request): Promise<Response> {
     if (url.pathname === "/router/status" && request.method === "GET") {
       return statusResponse(event);
     }
+    if (url.pathname === "/router/account") {
+      return await accountEndpoint(event, request, url);
+    }
     if (url.pathname === "/v1/models" && request.method === "GET") {
       return await mergedModels(event, request);
     }
@@ -141,6 +183,12 @@ export async function handle(request: Request): Promise<Response> {
     const decision = decideRoute(model);
     if (decision.route === "anthropic" && url.pathname === "/v1/messages") {
       checkFirstPartyFingerprint(event, request);
+      event.usage = {
+        tokenHash: credentialHash(request.headers),
+        consumer: request.headers.get(CONSUMER_HEADER),
+        requestId: null,
+        tokens: null,
+      };
     }
     event.routing = {
       model,

@@ -68,6 +68,13 @@ export function dbPath(): string {
   );
 }
 
+/** JSON list of subscription credential sources the usage poller samples. */
+export function accountsFile(): string {
+  return (
+    process.env.CLAUDE_ROUTER_ACCOUNTS ?? join(homedir(), ".config/claude-router/accounts.json")
+  );
+}
+
 /** How much of a non-2xx upstream response body to keep on the wide event. */
 export const ERROR_BODY_CAPTURE_BYTES = 2048;
 
