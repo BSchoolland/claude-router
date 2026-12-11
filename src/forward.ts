@@ -159,7 +159,9 @@ export async function forward(opts: {
   let upstream: Response;
   try {
     upstream = await send(headers);
-    if (upstream.status === 429 && event.usage !== null) upstream = await failover(event, upstream, headers, send);
+    if (upstream.status === 429 && decision.route === "anthropic" && event.usage !== null) {
+      upstream = await failover(event, upstream, headers, send);
+    }
   } catch (exc) {
     const message = exc instanceof Error ? exc.message : String(exc);
     event.statusCode = 502;

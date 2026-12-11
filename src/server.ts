@@ -181,10 +181,11 @@ export async function handle(request: Request): Promise<Response> {
 
     const model = extractModel(event, request, body);
     const decision = decideRoute(model);
-    if (decision.route === "anthropic" && url.pathname === "/v1/messages") {
-      checkFirstPartyFingerprint(event, request);
+    if (decision.route === "anthropic" && url.pathname === "/v1/messages") checkFirstPartyFingerprint(event, request);
+    if (url.pathname === "/v1/messages") {
       event.usage = {
-        tokenHash: credentialHash(request.headers),
+        // Only the Anthropic leg rides a subscription credential we track accounts by.
+        tokenHash: decision.route === "anthropic" ? credentialHash(request.headers) : null,
         consumer: request.headers.get(CONSUMER_HEADER),
         requestId: null,
         tokens: null,

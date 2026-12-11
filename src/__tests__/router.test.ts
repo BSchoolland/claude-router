@@ -65,7 +65,7 @@ const anthropicFake = captureServer((req) => {
 });
 
 const codexFake = captureServer(
-  () => new Response('{"ok":true,"from":"codex"}', { headers: { "content-type": "application/json" } }),
+  () => new Response('{"ok":true,"from":"codex","usage":{"input_tokens":4,"output_tokens":6}}', { headers: { "content-type": "application/json" } }),
 );
 
 const zaiFake = captureServer(
@@ -240,10 +240,9 @@ describe("usage tracking", () => {
     }
   });
 
-  test("non-anthropic legs record no usage row", async () => {
-    const before = lastUsage();
-    await (await handle(messagesRequest("gpt-5.6-sol"))).text();
-    expect(lastUsage()).toEqual(before);
+  test("non-anthropic legs record usage with no credential hash", async () => {
+    await (await handle(messagesRequest("gpt-5.6-sol", { "x-usage-consumer": "benbot:t1" }))).text();
+    expect(lastUsage()).toMatchObject({ model: "gpt-5.6-sol", token_hash: null, consumer: "benbot:t1", input: 4, output: 6, has_usage: 1 });
   });
 });
 
@@ -305,7 +304,7 @@ describe("forwarding", () => {
   test("non-claude model is forwarded to codex proxy with credentials stripped", async () => {
     const res = await handle(messagesRequest("gpt-5.6-sol", { "x-api-key": "sk-ant-real" }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, from: "codex" });
+    expect(await res.json()).toMatchObject({ ok: true, from: "codex" });
 
     const seen = codexFake.captured[0]!;
     expect(seen.headers["authorization"]).toBeUndefined();
